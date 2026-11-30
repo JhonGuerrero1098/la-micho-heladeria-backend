@@ -130,4 +130,7 @@ app.MapControllers();
 // Crea la tabla idempotencia_ventas en Supabase si aún no existe
 await IdempotenciaVentas.AsegurarTablaAsync(app.Services, app.Logger);
 
+// Crea el cliente genérico "Consumidor Final" si aún no existe (módulo de clientes deshabilitado)
+await ClienteGenerico.AsegurarAsync(app.Services, app.Logger);
+
 app.Run();

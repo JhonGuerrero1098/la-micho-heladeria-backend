@@ -128,6 +128,22 @@ public class VentasController : ControllerBase
             return BadRequest(new { exito = false, mensaje = $"Método de pago no válido: '{dto.MetodoPago}'. Use Efectivo, Transferencia o Datáfono." });
         }
 
+        // [CLIENTES DESHABILITADO] El POS ya no permite elegir cliente: si la venta llega sin IdCliente
+        // se asigna el cliente genérico "Consumidor Final" (Services/ClienteGenerico.cs). Si no se
+        // pudiera obtener, la venta sigue sin cliente (ventas.idcliente admite NULL).
+        if (!dto.IdCliente.HasValue)
+        {
+            try
+            {
+                dto.IdCliente = await ClienteGenerico.ObtenerIdAsync(_context);
+            }
+            catch (Exception ex)
+            {
+                _context.ChangeTracker.Clear();
+                _logger.LogError(ex, "No se pudo obtener el cliente genérico; la venta se registra sin cliente");
+            }
+        }
+
         var firmaSolicitud = FirmaDetalle(dto.DetalleVenta.Select(d => (d.IdProducto, d.Cantidad)));
         var huellaSolicitud = CalcularHuella(dto.IdCliente, metodoPago, firmaSolicitud);
 

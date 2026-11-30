@@ -11,7 +11,8 @@ namespace FerreteriaAPI.Data
 
         public DbSet<Categorias> Categorias { get; set; }
         public DbSet<Producto> Productos { get; set; }
-        public DbSet<Clientes> Clientes { get; set; }
+        // [CLIENTES DESHABILITADO] Tabla clientes comentada en este contexto (no se usa en Program.cs)
+        // public DbSet<Clientes> Clientes { get; set; }
         public DbSet<DetalleVenta> DetalleVenta { get; set; }
         public DbSet<Proveedor> Proveedor { get; set; }
         public DbSet<Roles> Roles { get; set; }
@@ -25,7 +26,8 @@ namespace FerreteriaAPI.Data
             // Mapeo exacto de todas las tablas en minúsculas para Supabase / PostgreSQL
             modelBuilder.Entity<Categorias>(entity => { entity.ToTable("categoria"); });
             modelBuilder.Entity<Producto>(entity => { entity.ToTable("productos"); });
-            modelBuilder.Entity<Clientes>(entity => { entity.ToTable("clientes"); });
+            // [CLIENTES DESHABILITADO]
+            // modelBuilder.Entity<Clientes>(entity => { entity.ToTable("clientes"); });
             modelBuilder.Entity<DetalleVenta>(entity => { entity.ToTable("detalleventa"); });
             modelBuilder.Entity<Proveedor>(entity => { entity.ToTable("proveedores"); });
             modelBuilder.Entity<Roles>(entity => { entity.ToTable("roles"); });

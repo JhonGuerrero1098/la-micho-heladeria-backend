@@ -39,6 +39,9 @@ public partial class FerreteriaContext : DbContext
             entity.Property(e => e.Descripcion).HasColumnName("descripcion").HasMaxLength(255).IsUnicode(false);
         });
 
+        // [CLIENTES DESHABILITADO] Este mapeo NO se comenta a propósito: ventas.idcliente es llave foránea
+        // a clientes y el cliente genérico "Consumidor Final" (Services/ClienteGenerico.cs) vive en esta tabla.
+        // Comentarlo rompería IdClienteNavigation en Ventas y la creación/validación del cliente por defecto.
         modelBuilder.Entity<Clientes>(entity =>
         {
             entity.ToTable("clientes"); // <-- Forzamos minúscula
