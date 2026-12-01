@@ -12,6 +12,10 @@ public static class ClienteGenerico
     public const string Cedula = "222222222222";
     public const string Nombre = "Consumidor Final - La Micho Heladería";
 
+    // Id fijo del cliente "Consumidor Final" en Supabase. Lo usan las cuentas abiertas y las ventas
+    // generadas desde ellas (CuentasAbiertasController).
+    public const int IdPorDefecto = 23;
+
     // Id ya resuelto (se consulta una sola vez por proceso)
     private static int? _idCache;
 

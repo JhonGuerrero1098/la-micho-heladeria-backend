@@ -24,6 +24,8 @@ public partial class FerreteriaContext : DbContext
     public virtual DbSet<Roles> Roles { get; set; }
     public virtual DbSet<Usuarios> Usuarios { get; set; }
     public virtual DbSet<Ventas> Ventas { get; set; }
+    public virtual DbSet<CuentaAbierta> CuentasAbiertas { get; set; }
+    public virtual DbSet<DetalleCuentaAbierta> DetalleCuentaAbierta { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -149,6 +151,48 @@ public partial class FerreteriaContext : DbContext
 
             entity.HasOne(d => d.IdClienteNavigation).WithMany(p => p.Venta)
                 .HasForeignKey(d => d.IdCliente)
+                .OnDelete(DeleteBehavior.ClientSetNull);
+        });
+
+        // Cuentas abiertas del POS (Database/cuentas_abiertas.sql)
+        modelBuilder.Entity<CuentaAbierta>(entity =>
+        {
+            entity.ToTable("cuentas_abiertas");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.Etiqueta).HasColumnName("etiqueta").HasMaxLength(100);
+            entity.Property(e => e.Estado).HasColumnName("estado").HasMaxLength(20);
+            entity.Property(e => e.IdUsuario).HasColumnName("idusuario");
+            entity.Property(e => e.IdCliente).HasColumnName("idcliente");
+            entity.Property(e => e.FechaApertura).HasColumnName("fecha_apertura").HasColumnType("timestamp without time zone");
+            entity.Property(e => e.FechaCierre).HasColumnName("fecha_cierre").HasColumnType("timestamp without time zone");
+            entity.Property(e => e.IdVentaGenerada).HasColumnName("id_venta_generada");
+
+            // Borrar una cuenta borra sus líneas
+            entity.HasMany(e => e.Detalles).WithOne(d => d.IdCuentaNavigation)
+                .HasForeignKey(d => d.IdCuenta)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.IdVentaGeneradaNavigation).WithMany()
+                .HasForeignKey(e => e.IdVentaGenerada)
+                .OnDelete(DeleteBehavior.ClientSetNull);
+        });
+
+        modelBuilder.Entity<DetalleCuentaAbierta>(entity =>
+        {
+            entity.ToTable("detalle_cuenta_abierta");
+            entity.HasKey(e => e.IdDetalle);
+            entity.HasIndex(e => new { e.IdCuenta, e.IdProducto }, "uq_cuenta_producto").IsUnique();
+
+            entity.Property(e => e.IdDetalle).HasColumnName("iddetalle");
+            entity.Property(e => e.IdCuenta).HasColumnName("id_cuenta");
+            entity.Property(e => e.IdProducto).HasColumnName("idproducto");
+            entity.Property(e => e.Cantidad).HasColumnName("cantidad");
+            entity.Property(e => e.PrecioUnitario).HasColumnName("preciounitario").HasColumnType("numeric(12, 2)");
+
+            entity.HasOne(d => d.IdProductoNavigation).WithMany()
+                .HasForeignKey(d => d.IdProducto)
                 .OnDelete(DeleteBehavior.ClientSetNull);
         });
 
