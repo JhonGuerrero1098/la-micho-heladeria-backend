@@ -125,23 +125,17 @@ public class VentasController : ControllerBase
         var metodoPago = NormalizarMetodoPago(dto.MetodoPago);
         if (metodoPago == null)
         {
-            return BadRequest(new { exito = false, mensaje = $"Método de pago no válido: '{dto.MetodoPago}'. Use Efectivo, Transferencia o Datáfono." });
+            return BadRequest(new { exito = false, mensaje = $"Método de pago no válido: '{dto.MetodoPago}'. {MetodosPago.MensajeValidos}" });
         }
 
         // [CLIENTES DESHABILITADO] El POS ya no permite elegir cliente: si la venta llega sin IdCliente
-        // se asigna el cliente genérico "Consumidor Final" (Services/ClienteGenerico.cs). Si no se
-        // pudiera obtener, la venta sigue sin cliente (ventas.idcliente admite NULL).
+        // se asigna el cliente por defecto id 23 "Consumidor Final - La Micho Heladería"
+        // (Services/ClienteGenerico.cs, configurable con ClienteGenerico:IdPorDefecto).
+        // Antes se buscaba/creaba por cédula; se reemplazó por el id fijo para no duplicar el registro:
+        // dto.IdCliente = await ClienteGenerico.ObtenerIdAsync(_context);
         if (!dto.IdCliente.HasValue)
         {
-            try
-            {
-                dto.IdCliente = await ClienteGenerico.ObtenerIdAsync(_context);
-            }
-            catch (Exception ex)
-            {
-                _context.ChangeTracker.Clear();
-                _logger.LogError(ex, "No se pudo obtener el cliente genérico; la venta se registra sin cliente");
-            }
+            dto.IdCliente = ClienteGenerico.IdPorDefecto;
         }
 
         var firmaSolicitud = FirmaDetalle(dto.DetalleVenta.Select(d => (d.IdProducto, d.Cantidad)));
@@ -607,28 +601,8 @@ public class VentasController : ControllerBase
         }
     }
 
-    // Devuelve el nombre canónico del método de pago, o null si no es uno de los soportados.
-    // Sin método de pago se asume Efectivo (comportamiento anterior).
-    private static string? NormalizarMetodoPago(string? metodoPago)
-    {
-        if (string.IsNullOrWhiteSpace(metodoPago))
-        {
-            return "Efectivo";
-        }
-
-        // Quita tildes (incluida la forma descompuesta "a" + acento) y pasa a minúsculas
-        var valor = new string(metodoPago.Trim().ToLowerInvariant()
-            .Normalize(System.Text.NormalizationForm.FormD)
-            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
-            .ToArray());
-
-        // Se compara por prefijo para tolerar texto mal codificado (ej. "DatÃ¡fono" si el
-        // navegador leyó app.js con otro charset). Mismas reglas que el reporte del frontend.
-        if (valor.StartsWith("efect")) return "Efectivo";
-        if (valor.StartsWith("transf")) return "Transferencia";
-        if (valor.StartsWith("dat")) return "Datáfono";
-        return null;
-    }
+    // Reglas compartidas con el otro controlador de ventas (Services/MetodosPago.cs)
+    private static string? NormalizarMetodoPago(string? metodoPago) => MetodosPago.Normalizar(metodoPago);
 
     // =========================================================================
     // IDEMPOTENCIA

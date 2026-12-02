@@ -11,23 +11,29 @@ public class CuentaAbierta
 {
     public const string EstadoAbierta = "abierta";
     public const string EstadoCerrada = "cerrada";
+    public const string EstadoCancelada = "cancelada";
 
     [Key]
     [Column("id")]
     public int Id { get; set; }
 
+    // VARCHAR(80) NOT NULL
     [Column("etiqueta")]
+    [MaxLength(80)]
     public string Etiqueta { get; set; } = null!;
 
-    // "abierta" | "cerrada"
+    // VARCHAR(20) NOT NULL, CHECK IN ('abierta','cerrada','cancelada')
     [Column("estado")]
+    [MaxLength(20)]
     public string Estado { get; set; } = EstadoAbierta;
 
+    // NOT NULL, FK -> usuarios.idusuario
     [Column("idusuario")]
-    public int? IdUsuario { get; set; }
+    public int IdUsuario { get; set; }
 
+    // NOT NULL, FK -> clientes.id (siempre el cliente por defecto, id 23)
     [Column("idcliente")]
-    public int? IdCliente { get; set; }
+    public int IdCliente { get; set; }
 
     // timestamp without time zone: se guarda la hora local de Colombia (DateTimeKind.Unspecified)
     [Column("fecha_apertura")]
@@ -42,6 +48,10 @@ public class CuentaAbierta
     public virtual ICollection<DetalleCuentaAbierta> Detalles { get; set; } = new List<DetalleCuentaAbierta>();
 
     public virtual Ventas? IdVentaGeneradaNavigation { get; set; }
+
+    public virtual Usuarios? IdUsuarioNavigation { get; set; }
+
+    public virtual Clientes? IdClienteNavigation { get; set; }
 }
 
 // Línea de una cuenta abierta. (id_cuenta, idproducto) es único (uq_cuenta_producto): agregar un

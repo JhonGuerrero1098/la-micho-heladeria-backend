@@ -8,6 +8,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 // Cuentas abiertas del POS (mesas / pedidos que se cobran al final).
 // - Mientras la cuenta está abierta solo se VALIDA el stock; no se descuenta.
@@ -26,7 +27,7 @@ public partial class CuentasAbiertasController : ControllerBase
     // Mismos límites que POST api/Ventas
     private const int MaxLineasPorCuenta = 200;
     private const int MaxCantidadPorLinea = 100_000;
-    private const int MaxLargoEtiqueta = 100;
+    private const int MaxLargoEtiqueta = 80; // cuentas_abiertas.etiqueta es VARCHAR(80)
 
     public CuentasAbiertasController(FerreteriaContext context, ColaSms colaSms, IConfiguration config, ILogger<CuentasAbiertasController> logger)
     {
@@ -64,36 +65,65 @@ public partial class CuentasAbiertasController : ControllerBase
     }
 
     // =========================================================================
-    // POST api/cuentas-abiertas  { "etiqueta": "Mesa 1", "idUsuario": 5 }
-    // Si no llega idUsuario se toma el del token (claim "sub").
+    // POST api/cuentas-abiertas
+    //   { "etiqueta": "Mesa 1 - Familia Gómez", "idUsuario": 5 }
+    //   o { "numeroMesa": 1, "nombre": "Familia Gómez", "idUsuario": 5 }  → etiqueta "Mesa 1 - Familia Gómez"
+    // El usuario sale del token (claim "sub"); idUsuario solo se usa si el token no lo trae.
+    // No puede haber dos cuentas abiertas con la misma etiqueta ni con el mismo número de mesa.
     // =========================================================================
     [HttpPost]
     public async Task<ActionResult<CuentaAbiertaDto>> PostCuenta([FromBody] CuentaAbiertaCrearDto dto)
     {
-        var etiqueta = (dto.Etiqueta ?? string.Empty).Trim();
+        if (dto.NumeroMesa is <= 0)
+        {
+            return BadRequest(new { exito = false, mensaje = "El número de mesa debe ser mayor que 0." });
+        }
+        var etiqueta = ArmarEtiqueta(dto);
         if (etiqueta.Length == 0)
         {
-            return BadRequest(new { exito = false, mensaje = "La etiqueta de la cuenta es obligatoria (ej. \"Mesa 1\")." });
+            return BadRequest(new { exito = false, mensaje = "Indique la mesa o la etiqueta de la cuenta (ej. \"Mesa 1 - Familia Gómez\")." });
         }
         if (etiqueta.Length > MaxLargoEtiqueta)
         {
             return BadRequest(new { exito = false, mensaje = $"La etiqueta admite como máximo {MaxLargoEtiqueta} caracteres." });
         }
 
-        var idUsuario = dto.IdUsuario ?? IdUsuarioDelToken();
+        // cuentas_abiertas.idusuario es NOT NULL y FK a usuarios: el usuario debe existir y estar activo.
+        // Se prefiere el del token para que nadie abra cuentas a nombre de otro cajero.
+        var idUsuarioSolicitud = IdUsuarioDelToken() ?? dto.IdUsuario;
+        if (idUsuarioSolicitud is not int idUsuario)
+        {
+            return BadRequest(new { exito = false, mensaje = "No se pudo identificar al usuario que abre la cuenta. Vuelva a iniciar sesión." });
+        }
+        var usuarioActivo = await _context.Usuarios
+            .AsNoTracking()
+            .AnyAsync(u => u.IdUsuario == idUsuario && u.Estado != false);
+        if (!usuarioActivo)
+        {
+            return BadRequest(new { exito = false, mensaje = $"El usuario {idUsuario} no existe o está inactivo." });
+        }
+
+        var mesa = NumeroDeMesa(etiqueta);
 
         try
         {
             // Bloqueo lógico: dos cajas creando "Mesa 1" a la vez no generan dos cuentas abiertas iguales
             var resultado = await RegistroAtomico.EjecutarAsync<ActionResult<CuentaAbiertaDto>>(_context, "cuentas_abiertas:crear", async () =>
             {
-                var etiquetaMinuscula = etiqueta.ToLower();
-                var repetida = await _context.CuentasAbiertas
+                // Las cuentas abiertas son pocas (una por mesa): se comparan en memoria
+                var abiertas = await _context.CuentasAbiertas
                     .AsNoTracking()
-                    .AnyAsync(c => c.Estado == CuentaAbierta.EstadoAbierta && c.Etiqueta.ToLower() == etiquetaMinuscula);
-                if (repetida)
+                    .Where(c => c.Estado == CuentaAbierta.EstadoAbierta)
+                    .Select(c => c.Etiqueta)
+                    .ToListAsync();
+
+                var repetida = abiertas.FirstOrDefault(e =>
+                    string.Equals(e.Trim(), etiqueta, StringComparison.OrdinalIgnoreCase)
+                    || (mesa.HasValue && NumeroDeMesa(e) == mesa));
+                if (repetida != null)
                 {
-                    return Conflict(new { exito = false, mensaje = $"Ya existe una cuenta abierta con la etiqueta \"{etiqueta}\"." });
+                    var motivo = mesa.HasValue && NumeroDeMesa(repetida) == mesa ? $"la mesa {mesa}" : $"la etiqueta \"{etiqueta}\"";
+                    return Conflict(new { exito = false, mensaje = $"Ya hay una cuenta abierta para {motivo}: \"{repetida}\"." });
                 }
 
                 var cuenta = new CuentaAbierta
@@ -135,9 +165,13 @@ public partial class CuentasAbiertasController : ControllerBase
             var producto = await _context.Productos
                 .AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == dto.IdProducto);
-            if (producto == null || !producto.Activo)
+            if (producto == null)
             {
                 return NotFound(new { exito = false, mensaje = $"El producto con ID {dto.IdProducto} no existe." });
+            }
+            if (!producto.Activo)
+            {
+                return BadRequest(new { exito = false, mensaje = $"El producto {producto.Nombre} está inactivo y no se puede vender." });
             }
 
             var linea = cuenta.Detalles.FirstOrDefault(d => d.IdProducto == dto.IdProducto);
@@ -275,7 +309,7 @@ public partial class CuentasAbiertasController : ControllerBase
         var metodoPago = NormalizarMetodoPago(dto?.MetodoPago);
         if (metodoPago == null)
         {
-            return BadRequest(new { exito = false, mensaje = $"Método de pago no válido: '{dto?.MetodoPago}'. Use Efectivo, Transferencia o Datáfono." });
+            return BadRequest(new { exito = false, mensaje = $"Método de pago no válido: '{dto?.MetodoPago}'. {MetodosPago.MensajeValidos}" });
         }
 
         var claveTexto = !string.IsNullOrWhiteSpace(dto?.ClaveIdempotencia) ? dto!.ClaveIdempotencia : claveCabecera;
@@ -373,7 +407,8 @@ public partial class CuentasAbiertasController : ControllerBase
                 var venta = new Ventas
                 {
                     Fecha = DateTime.UtcNow, // ventas.fecha se guarda en UTC (igual que POST api/Ventas)
-                    IdCliente = ClienteGenerico.IdPorDefecto,
+                    // El cliente de la cuenta (siempre el por defecto, id 23, asignado al abrirla)
+                    IdCliente = cuenta.IdCliente,
                     MetodoPago = metodoPago,
                     DetalleVenta = new List<DetalleVenta>()
                 };
@@ -400,6 +435,14 @@ public partial class CuentasAbiertasController : ControllerBase
                 cuenta.IdVentaGenerada = venta.Id;
                 await _context.SaveChangesAsync();
 
+                // Datos reales del cliente para la factura (mismo formato que POST api/Ventas)
+                var clienteResumen = await _context.Clientes
+                    .AsNoTracking()
+                    .Where(c => c.Id == cuenta.IdCliente)
+                    .Select(c => new ClienteResumenDto { Id = c.Id, Nombre = c.Nombre, Cedula = c.Cedula })
+                    .FirstOrDefaultAsync()
+                    ?? new ClienteResumenDto { Id = cuenta.IdCliente, Nombre = ClienteGenerico.Nombre, Cedula = ClienteGenerico.Cedula };
+
                 var ventaDto = new VentaDto
                 {
                     Id = venta.Id,
@@ -407,12 +450,7 @@ public partial class CuentasAbiertasController : ControllerBase
                     ValorTotal = venta.ValorTotal,
                     IdCliente = venta.IdCliente,
                     MetodoPago = venta.MetodoPago,
-                    IdClienteNavigation = new ClienteResumenDto
-                    {
-                        Id = ClienteGenerico.IdPorDefecto,
-                        Nombre = ClienteGenerico.Nombre,
-                        Cedula = ClienteGenerico.Cedula
-                    },
+                    IdClienteNavigation = clienteResumen,
                     DetalleVenta = venta.DetalleVenta.Select(d =>
                     {
                         var producto = productosDb.First(p => p.Id == d.IdProducto);
@@ -541,19 +579,8 @@ public partial class CuentasAbiertasController : ControllerBase
         };
     }
 
-    // Mismas reglas que VentasController: sin método se asume Efectivo; tolera tildes y mala codificación
-    private static string? NormalizarMetodoPago(string? metodoPago)
-    {
-        if (string.IsNullOrWhiteSpace(metodoPago)) return "Efectivo";
-        var valor = new string(metodoPago.Trim().ToLowerInvariant()
-            .Normalize(NormalizationForm.FormD)
-            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
-            .ToArray());
-        if (valor.StartsWith("efect")) return "Efectivo";
-        if (valor.StartsWith("transf")) return "Transferencia";
-        if (valor.StartsWith("dat")) return "Datáfono";
-        return null;
-    }
+    // Reglas compartidas con el otro controlador de ventas (Services/MetodosPago.cs)
+    private static string? NormalizarMetodoPago(string? metodoPago) => MetodosPago.Normalizar(metodoPago);
 
     // =========================================================================
     // AUXILIARES
@@ -667,6 +694,23 @@ public partial class CuentasAbiertasController : ControllerBase
         };
     }
 
+    // "Mesa 3" + "Familia Gómez" → "Mesa 3 - Familia Gómez". Si llega "etiqueta" se usa tal cual.
+    private static string ArmarEtiqueta(CuentaAbiertaCrearDto dto)
+    {
+        var etiqueta = Regex.Replace((dto.Etiqueta ?? string.Empty).Trim(), @"\s+", " ");
+        if (etiqueta.Length > 0 || !dto.NumeroMesa.HasValue) return etiqueta;
+        var nombre = Regex.Replace((dto.Nombre ?? string.Empty).Trim(), @"\s+", " ");
+        return nombre.Length > 0 ? $"Mesa {dto.NumeroMesa} - {nombre}" : $"Mesa {dto.NumeroMesa}";
+    }
+
+    // Número de mesa de una etiqueta que empieza por "Mesa N" ("Mesa 1", "mesa 1 - Gómez", "Mesa #1").
+    // Etiquetas libres ("Domicilio Juan", "Barra") devuelven null y solo se comparan completas.
+    private static int? NumeroDeMesa(string etiqueta)
+    {
+        var m = Regex.Match(etiqueta, @"^\s*mesa\s*#?\s*([0-9]{1,6})(?![0-9])", RegexOptions.IgnoreCase);
+        return m.Success ? int.Parse(m.Groups[1].Value) : null;
+    }
+
     private int? IdUsuarioDelToken() =>
         int.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var idUsuario) ? idUsuario : null;
 
@@ -706,6 +750,9 @@ public partial class CuentasAbiertasController : ControllerBase
 public class CuentaAbiertaCrearDto
 {
     public string? Etiqueta { get; set; }
+    // Alternativa a Etiqueta: se arma "Mesa {NumeroMesa} - {Nombre}"
+    public int? NumeroMesa { get; set; }
+    public string? Nombre { get; set; }
     public int? IdUsuario { get; set; }
 }
 

@@ -161,8 +161,8 @@ public partial class FerreteriaContext : DbContext
             entity.HasKey(e => e.Id);
 
             entity.Property(e => e.Id).HasColumnName("id");
-            entity.Property(e => e.Etiqueta).HasColumnName("etiqueta").HasMaxLength(100);
-            entity.Property(e => e.Estado).HasColumnName("estado").HasMaxLength(20);
+            entity.Property(e => e.Etiqueta).HasColumnName("etiqueta").HasMaxLength(80).IsRequired();
+            entity.Property(e => e.Estado).HasColumnName("estado").HasMaxLength(20).IsRequired();
             entity.Property(e => e.IdUsuario).HasColumnName("idusuario");
             entity.Property(e => e.IdCliente).HasColumnName("idcliente");
             entity.Property(e => e.FechaApertura).HasColumnName("fecha_apertura").HasColumnType("timestamp without time zone");
@@ -177,6 +177,16 @@ public partial class FerreteriaContext : DbContext
             entity.HasOne(e => e.IdVentaGeneradaNavigation).WithMany()
                 .HasForeignKey(e => e.IdVentaGenerada)
                 .OnDelete(DeleteBehavior.ClientSetNull);
+
+            // idusuario -> usuarios.idusuario (NOT NULL)
+            entity.HasOne(e => e.IdUsuarioNavigation).WithMany()
+                .HasForeignKey(e => e.IdUsuario)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // idcliente -> clientes.id (NOT NULL). Sin colección inversa en Clientes para no tocar su mapeo.
+            entity.HasOne(e => e.IdClienteNavigation).WithMany()
+                .HasForeignKey(e => e.IdCliente)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<DetalleCuentaAbierta>(entity =>
