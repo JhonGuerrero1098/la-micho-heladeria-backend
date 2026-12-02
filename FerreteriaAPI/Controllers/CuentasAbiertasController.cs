@@ -293,6 +293,31 @@ public partial class CuentasAbiertasController : ControllerBase
     }
 
     // =========================================================================
+    // POST api/cuentas-abiertas/{id}/cancelar  (sin cuerpo)
+    // Para mesas abiertas por error: solo si NO tienen productos. Queda con estado "cancelada"
+    // y fecha_cierre, sin venta (el registro se conserva). Responde la cuenta con su nuevo estado.
+    // =========================================================================
+    [HttpPost("{id:int}/cancelar")]
+    public async Task<ActionResult<CuentaAbiertaDto>> CancelarCuenta(int id)
+    {
+        return await ModificarCuentaAsync(id, cuenta =>
+        {
+            if (cuenta.Detalles.Count > 0)
+            {
+                var unidades = cuenta.Detalles.Sum(d => d.Cantidad);
+                return Task.FromResult<ActionResult?>(BadRequest(new
+                {
+                    exito = false,
+                    mensaje = $"La mesa \"{cuenta.Etiqueta}\" tiene {unidades} producto(s). Quítelos antes de cancelarla o genere el pago."
+                }));
+            }
+            cuenta.Estado = CuentaAbierta.EstadoCancelada;
+            cuenta.FechaCierre = AhoraColombia();
+            return Task.FromResult<ActionResult?>(null);
+        });
+    }
+
+    // =========================================================================
     // POST api/cuentas-abiertas/{id}/generar-pago
     //   Cuerpo: { "metodoPago": "Efectivo", "claveIdempotencia": "<uuid>" }
     //   (la clave también puede llegar en la cabecera X-Idempotency-Key)
