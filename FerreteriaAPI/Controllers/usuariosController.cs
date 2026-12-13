@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using FerreteriaAPI.Models;
 using FerreteriaAPI.Services;
 using Npgsql;
+using System.IdentityModel.Tokens.Jwt;
 
 namespace FerreteriaAPI.Controllers
 {
@@ -155,6 +156,59 @@ namespace FerreteriaAPI.Controllers
 
             var (token, expiraUtc) = _tokens.Emitir(usuario);
             return Ok(new { mensaje = "Inicio de sesión exitoso", usuario, token, expiraEn = expiraUtc });
+        }
+
+        // PUT: api/Usuarios/cambiar-password
+        // Exige sesión (FallbackPolicy): solo se puede cambiar la contraseña de la propia cuenta.
+        [HttpPut("cambiar-password")]
+        public async Task<IActionResult> CambiarPassword([FromBody] CambiarPasswordDto dto)
+        {
+            if (!ModelState.IsValid)
+            {
+                return BadRequest(ModelState);
+            }
+
+            var usuario = dto.IdUsuario is int idUsuario
+                ? await _context.Usuarios.FirstOrDefaultAsync(u => u.IdUsuario == idUsuario)
+                : await _context.Usuarios.FirstOrDefaultAsync(u => u.Email.ToLower() == dto.Correo!.Trim().ToLower());
+
+            if (usuario == null || usuario.Estado == false)
+            {
+                return NotFound(new { mensaje = "Usuario no encontrado." });
+            }
+
+            // El usuario del token (claim "sub") debe ser el mismo cuya contraseña se cambia
+            if (!int.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out var idToken) || idToken != usuario.IdUsuario)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { mensaje = "Solo puede cambiar la contraseña de su propia cuenta." });
+            }
+
+            // Misma verificación que el Login (PasswordHasher de Identity)
+            PasswordVerificationResult resultado;
+            try
+            {
+                resultado = _passwordHasher.VerifyHashedPassword(usuario, usuario.ContrasenaHash, dto.PasswordActual);
+            }
+            catch (FormatException)
+            {
+                // Contraseña antigua guardada en texto plano (no es un hash válido)
+                resultado = PasswordVerificationResult.Failed;
+            }
+
+            if (resultado == PasswordVerificationResult.Failed)
+            {
+                return BadRequest(new { mensaje = "La contraseña actual es incorrecta." });
+            }
+
+            if (dto.NuevaPassword == dto.PasswordActual)
+            {
+                return BadRequest(new { mensaje = "La nueva contraseña debe ser distinta a la actual." });
+            }
+
+            usuario.ContrasenaHash = _passwordHasher.HashPassword(usuario, dto.NuevaPassword);
+            await _context.SaveChangesAsync();
+
+            return Ok(new { mensaje = "Contraseña actualizada correctamente." });
         }
     }
 }
